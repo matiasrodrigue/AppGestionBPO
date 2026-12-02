@@ -1,0 +1,535 @@
+const STORAGE_KEY = "priorizacion_horas_v1";
+
+let CONFIG = { titulo: "Priorización de horas · Mis Proyectos", meta: 200 };
+let DATA = [];
+let ESCENARIOS = [];
+let ESC_AUTO = false;
+let AREAS = [];
+let INICIAL = 0;
+let state = {};
+let filtro = "Todas", q = "";
+let ORIGEN_ACTUAL = "datos de ejemplo";
+
+const $ = s => document.querySelector(s);
+const escHTML = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const normalizar = s => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const fmt = n => Number.isInteger(n) ? String(n) : n.toFixed(1);
+const total = () => DATA.reduce((s, x) => s + state[x.id].h, 0);
+const totalEsc = e => DATA.reduce((s, x) => s + (x.id in e.cambios ? e.cambios[x.id] : x.h), 0);
+
+const PALETA = [
+  ["#E0E9FA", "#0033A0"], ["#DDF3FB", "#00739E"], ["#E8E4FA", "#4B3BA8"], ["#E3F5EC", "#1E8E5A"],
+  ["#FFF1DD", "#9A5B00"], ["#EEF0F4", "#44546A"], ["#FBE9EA", "#A12A33"], ["#E6F7F5", "#0E7C70"]
+];
+const colorArea = a => {
+  const [bg, fg] = PALETA[Math.max(0, AREAS.indexOf(a)) % PALETA.length];
+  return `background:${bg};color:${fg}`;
+};
+
+function toast(m) {
+  const t = $("#toast");
+  t.textContent = m;
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), 2200);
+}
+
+/* --- PERSISTENCIA EN LOCALSTORAGE --- */
+function guardarLocal() {
+  try {
+    const payload = { CONFIG, DATA, ESCENARIOS, ESC_AUTO, state, origen: ORIGEN_ACTUAL };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch (e) {
+    console.warn("No se pudo guardar en localStorage:", e);
+  }
+}
+
+function restaurarLocal() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return false;
+    const saved = JSON.parse(raw);
+    if (!saved || !Array.isArray(saved.DATA) || !saved.DATA.length) return false;
+
+    DATA = saved.DATA;
+    CONFIG = { ...CONFIG, ...saved.CONFIG };
+    ESCENARIOS = saved.ESCENARIOS || [];
+    ESC_AUTO = Boolean(saved.ESC_AUTO);
+    ORIGEN_ACTUAL = saved.origen || "sesión guardada";
+    INICIAL = DATA.reduce((s, x) => s + x.h, 0);
+    AREAS = [...new Set(DATA.map(x => x.a))];
+    state = saved.state || {};
+    DATA.forEach(x => {
+      if (!state[x.id]) state[x.id] = { h: x.h, nota: "" };
+    });
+
+    $("#fuente").textContent = `Origen de los datos: ${ORIGEN_ACTUAL} (guardado local) · ${DATA.length} historias · ${AREAS.length} áreas`;
+    renderAll();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/* --- CARGA DE DATOS --- */
+function cargarDatos(data, escenarios, config, origen) {
+  DATA = data;
+  CONFIG = { ...CONFIG, ...config };
+  ORIGEN_ACTUAL = origen;
+  INICIAL = DATA.reduce((s, x) => s + x.h, 0);
+  AREAS = [...new Set(DATA.map(x => x.a))];
+  state = {};
+  DATA.forEach(x => state[x.id] = { h: x.h, nota: "" });
+  filtro = "Todas";
+  q = "";
+  $("#buscar").value = "";
+
+  if (escenarios && escenarios.length) {
+    ESCENARIOS = escenarios;
+    ESC_AUTO = false;
+  } else {
+    ESCENARIOS = generarEscenariosAuto();
+    ESC_AUTO = true;
+  }
+
+  $("#fuente").textContent = `Origen de los datos: ${origen} · ${DATA.length} historias · ${AREAS.length} áreas`;
+  guardarLocal();
+  renderAll();
+}
+
+function generarEscenariosAuto() {
+  const meta = CONFIG.meta, lista = [];
+  if (INICIAL <= meta) return lista;
+
+  const ordenadas = [...DATA].sort((x, y) => y.p - x.p || y.h - x.h);
+  let t = INICIAL;
+  const cA = {};
+  for (const x of ordenadas) {
+    if (t <= meta) break;
+    cA[x.id] = 0;
+    t -= x.h;
+  }
+  lista.push({ k: "A", nombre: "Postergar por menor prioridad", desc: describir(cA), cambios: cA });
+
+  const cB = {};
+  DATA.forEach(x => {
+    const e = normalizar(x.e + " " + x.t);
+    if (/factib|analisis|asesor/.test(e)) cB[x.id] = 0;
+  });
+  if (Object.keys(cB).length) {
+    lista.push({ k: "B", nombre: "Postergar lo que está en análisis / factibilidad", desc: describir(cB), cambios: cB });
+  }
+
+  const f = meta / INICIAL, cC = {};
+  DATA.forEach(x => {
+    const n = Math.floor(x.h * f);
+    if (n < x.h) cC[x.id] = n;
+  });
+  lista.push({
+    k: lista.length ? "C" : "A",
+    nombre: `Recorte parejo del ${Math.round((1 - f) * 100)}%`,
+    desc: "Todas las historias bajan sus horas en la misma proporción.",
+    cambios: cC
+  });
+  return lista;
+}
+
+function describir(cambios) {
+  const items = DATA.filter(x => x.id in cambios).map(x => {
+    const n = cambios[x.id];
+    return n === 0 ? `${x.t} (−${fmt(x.h)})` : `${x.t}: ${fmt(x.h)}→${fmt(n)}`;
+  });
+  if (!items.length) return "Sin cambios.";
+  return escHTML(items.slice(0, 5).join(" · ")) + (items.length > 5 ? ` y ${items.length - 5} más.` : ".");
+}
+
+/* --- RENDERIZADO --- */
+function renderEncabezado() {
+  $("#titulo").textContent = CONFIG.titulo;
+  document.title = CONFIG.titulo;
+  $("#subtitulo").innerHTML = `Objetivo: pasar de <b>${fmt(INICIAL)} hs</b> a <b>${fmt(CONFIG.meta)} hs</b> decidiendo junto al usuario qué historias se postergan o se reducen.`;
+  $("#kInicial").textContent = fmt(INICIAL);
+  $("#inMeta").value = CONFIG.meta;
+  $("#lgMeta").textContent = `Meta: ${fmt(CONFIG.meta)} hs`;
+  $("#lgIni").textContent = `${fmt(INICIAL)} hs`;
+}
+
+function renderEscenarios() {
+  $("#escenarios").innerHTML = ESCENARIOS.length ? ESCENARIOS.map((e, i) => {
+    const t = totalEsc(e), dif = INICIAL - t, ok = t <= CONFIG.meta;
+    return `<button type="button" class="esc" data-i="${i}"><b>${escHTML(e.k)} · ${escHTML(e.nombre)}</b>
+      <small>${e.desc}</small>
+      <span class="res ${ok ? '' : 'bad'}">−${fmt(dif)} hs → ${fmt(t)} hs ${ok ? '✔' : '(no llega a la meta)'}</span></button>`;
+  }).join("") : `<p class="hint" style="margin:0">Las horas estimadas ya están dentro de la meta: no hace falta recortar.</p>`;
+}
+
+function renderChips() {
+  $("#chips").innerHTML = ["Todas", ...AREAS].map(a =>
+    `<button type="button" class="chip ${a === filtro ? 'on' : ''}" data-a="${escHTML(a)}">${escHTML(a)}</button>`).join("");
+}
+
+function renderTable() {
+  const rows = DATA.filter(x => {
+    const pasaArea = (filtro === "Todas" || x.a === filtro);
+    const textoCompleto = normalizar(`${x.id} ${x.t} ${x.r} ${x.e} ${x.d}`);
+    const pasaBusqueda = (q === "" || textoCompleto.includes(q));
+    return pasaArea && pasaBusqueda;
+  });
+
+  $("#tbody").innerHTML = rows.map(x => {
+    const s = state[x.id], off = s.h === 0, parc = s.h > 0 && s.h < x.h;
+    return `<tr class="${off ? 'off' : parc ? 'parcial' : ''}" data-id="${escHTML(x.id)}">
+      <td class="prio">P${x.p}</td>
+      <td><span class="tag" style="${colorArea(x.a)}">${escHTML(x.a)}</span></td>
+      <td><div class="tit">${escHTML(x.t)}</div><div class="dm">${escHTML(x.id)}</div>
+        ${x.d ? `<details><summary>Ver detalle</summary><p>${escHTML(x.d)}</p></details>` : ""}</td>
+      <td>${escHTML(x.r)}</td><td>${escHTML(x.e)}</td>
+      <td class="hrs"><input type="number" min="0" max="${x.h}" step="0.5" value="${s.h}" aria-label="Horas ${escHTML(x.t)}"><div class="orig">Est.: ${fmt(x.h)} hs</div></td>
+      <td><div class="switch"><button type="button" data-k="k" class="${!off ? 'act-k' : ''}">Mantener</button><button type="button" data-k="p" class="${off ? 'act-p' : ''}">Postergar</button></div></td>
+      <td><input class="nota" type="text" placeholder="Motivo / acuerdo" value="${escHTML(s.nota)}" aria-label="Comentario"></td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="8" style="text-align:center;color:var(--sub)">Sin resultados</td></tr>`;
+}
+
+function renderResumen() {
+  const t = total(), meta = CONFIG.meta, falta = t - meta;
+  $("#kActual").textContent = fmt(t);
+  $("#kFalta").textContent = fmt(falta > 0 ? falta : 0);
+  $("#kpiActual").className = "kpi " + (falta <= 0 ? "ok" : "");
+  $("#kpiFalta").className = "kpi " + (falta > 0 ? "bad" : "ok");
+
+  const e = $("#estado");
+  if (falta > 0) {
+    e.className = "estado bad";
+    e.textContent = `Faltan ${fmt(falta)} hs para llegar a ${fmt(meta)}`;
+  } else {
+    e.className = "estado ok";
+    e.textContent = falta === 0 ? `✔ Meta alcanzada: ${fmt(meta)} hs` : `✔ Meta alcanzada: ${fmt(t)} hs (${fmt(-falta)} hs de margen)`;
+  }
+
+  const base = Math.max(INICIAL, 1);
+  const f = $("#fill");
+  f.style.width = Math.min(100, t / base * 100) + "%";
+  f.classList.toggle("over", falta > 0);
+  $("#target").style.left = Math.min(99.5, meta / base * 100) + "%";
+
+  $("#areas").innerHTML = AREAS.map(a => {
+    const items = DATA.filter(x => x.a === a);
+    const ini = items.reduce((s, x) => s + x.h, 0), act = items.reduce((s, x) => s + state[x.id].h, 0);
+    return `<div class="area"><div class="n">${escHTML(a)}</div><div class="h">${fmt(act)} hs</div><div class="d">${ini - act > 0 ? '−' + fmt(ini - act) + ' hs' : ''}</div></div>`;
+  }).join("");
+
+  const cambios = DATA.filter(x => state[x.id].h < x.h);
+  $("#decisiones").innerHTML = cambios.length ? "<ul>" + cambios.map(x => {
+    const s = state[x.id];
+    const acc = s.h === 0 ? `<b style="color:var(--rojo)">Se posterga</b> (−${fmt(x.h)} hs)` : `<b style="color:var(--azul2)">Se reduce</b> de ${fmt(x.h)} a ${fmt(s.h)} hs (−${fmt(x.h - s.h)} hs)`;
+    return `<li>[${escHTML(x.a)}] ${escHTML(x.t)} – ${escHTML(x.id)}: ${acc}${s.nota ? " · <i>" + escHTML(s.nota) + "</i>" : ""}</li>`;
+  }).join("") + "</ul>"
+    : `<p class="vacio">Todavía no hay cambios. Usá un escenario o marcá “Postergar” / ajustá horas en la tabla.</p>`;
+}
+
+function renderAll() {
+  renderEncabezado();
+  renderEscenarios();
+  renderChips();
+  renderTable();
+  renderResumen();
+}
+
+/* --- IMPORTACIÓN / EXPORTACIÓN EXCEL Y CSV --- */
+const COLUMNAS = {
+  id: ["id", "demanda", "nro demanda", "numero de demanda", "dmnd", "codigo"],
+  p: ["prioridad", "prio", "prio.", "p"],
+  a: ["area"],
+  t: ["historia", "historia / demanda", "titulo", "nombre"],
+  r: ["responsable"],
+  e: ["entregable"],
+  h: ["horas", "hs", "horas estimadas", "estimacion"],
+  d: ["detalle", "descripcion"]
+};
+
+function leerArchivo(file) {
+  if (!file) return;
+  const ext = file.name.split(".").pop().toLowerCase();
+  const reader = new FileReader();
+  reader.onerror = () => alert("No se pudo leer el archivo.");
+  if (ext === "csv") {
+    reader.onload = ev => procesarFilas(parseCSV(ev.target.result), {}, file.name);
+    reader.readAsText(file, "UTF-8");
+  } else {
+    if (typeof XLSX === "undefined") {
+      alert("No se pudo cargar el lector de Excel.");
+      return;
+    }
+    reader.onload = ev => {
+      try {
+        const wb = XLSX.read(new Uint8Array(ev.target.result), { type: "array" });
+        const nombreHoja = wb.SheetNames.find(n => normalizar(n) === "historias") || wb.SheetNames[0];
+        const filas = XLSX.utils.sheet_to_json(wb.Sheets[nombreHoja], { defval: "" });
+        const config = {};
+        const hojaCfg = wb.SheetNames.find(n => normalizar(n) === "config");
+        if (hojaCfg) {
+          XLSX.utils.sheet_to_json(wb.Sheets[hojaCfg], { header: 1, defval: "" }).forEach(([k, v]) => {
+            const c = normalizar(k);
+            if (c === "meta") {
+              const n = parseFloat(String(v).replace(",", "."));
+              if (n > 0) config.meta = n;
+            }
+            if (c === "titulo" && String(v).trim()) config.titulo = String(v).trim();
+          });
+        }
+        procesarFilas(filas, config, file.name);
+      } catch (err) {
+        alert("El archivo no se pudo interpretar como Excel: " + err.message);
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+}
+
+function parseCSV(texto) {
+  texto = texto.replace(/^\uFEFF/, "");
+  const primera = texto.split("\n")[0];
+  const sep = primera.split(";").length > primera.split(",").length ? ";" : ",";
+  const filas = [];
+  let fila = [], campo = "", comillas = false;
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i];
+    if (comillas) {
+      if (c === '"') {
+        if (texto[i + 1] === '"') { campo += '"'; i++; }
+        else comillas = false;
+      } else campo += c;
+    } else if (c === '"') comillas = true;
+    else if (c === sep) { fila.push(campo); campo = ""; }
+    else if (c === "\n") { fila.push(campo); filas.push(fila); fila = []; campo = ""; }
+    else if (c !== "\r") campo += c;
+  }
+  if (campo !== "" || fila.length) { fila.push(campo); filas.push(fila); }
+  const enc = filas.shift() || [];
+  return filas.filter(f => f.some(v => String(v).trim() !== ""))
+    .map(f => Object.fromEntries(enc.map((h, i) => [h, f[i] ?? ""])));
+}
+
+function procesarFilas(filas, config, nombreArchivo) {
+  if (!filas.length) { alert("El archivo no tiene filas con datos."); return; }
+  const headers = [...new Set(filas.flatMap(f => Object.keys(f)))];
+  const col = {};
+  Object.entries(COLUMNAS).forEach(([campo, alias]) => { col[campo] = headers.find(h => alias.includes(normalizar(h))); });
+  if (!col.t || !col.h) {
+    alert("No encontré las columnas obligatorias 'Historia' (o 'Título') y 'Horas'.");
+    return;
+  }
+  const colsEsc = headers.filter(h => normalizar(h).startsWith("escenario"));
+  const num = v => { const n = parseFloat(String(v).replace(",", ".")); return isNaN(n) ? NaN : Math.max(0, Math.round(n * 10) / 10); };
+  const usados = new Set(), data = [];
+  filas.forEach((f, i) => {
+    const t = String(f[col.t] ?? "").trim();
+    if (!t) return;
+    let id = String(col.id ? f[col.id] : "").trim() || `FILA-${i + 2}`;
+    if (usados.has(id)) id = `${id}-${i + 2}`;
+    usados.add(id);
+    const pm = String(col.p ? f[col.p] : "").match(/\d+/);
+    data.push({
+      id, t,
+      p: pm ? Number(pm[0]) : 9,
+      a: String(col.a ? f[col.a] : "").trim() || "Sin área",
+      r: String(col.r ? f[col.r] : "").trim() || "Sin asignar",
+      e: String(col.e ? f[col.e] : "").trim(),
+      h: num(f[col.h]) || 0,
+      d: String(col.d ? f[col.d] : "").trim(),
+      _fila: f
+    });
+  });
+  if (!data.length) { alert("No se encontró ninguna historia válida en el archivo."); return; }
+
+  const letras = "ABCDEFGHIJ";
+  const escenarios = colsEsc.map((h, i) => {
+    const cambios = {};
+    data.forEach(x => {
+      const v = x._fila[h];
+      if (String(v).trim() === "") return;
+      const n = num(v);
+      if (!isNaN(n) && n < x.h) cambios[x.id] = n;
+    });
+    const resto = String(h).trim().replace(/^escenario\s*/i, "");
+    const nombre = resto.replace(/^[A-Za-z0-9]{1,2}\s*[-–:·]\s*/, "") || resto || `Escenario ${i + 1}`;
+    return { k: letras[i] || String(i + 1), nombre, desc: "", cambios };
+  });
+  data.forEach(x => delete x._fila);
+  cargarDatos(data, null, config, nombreArchivo);
+  if (escenarios.length) {
+    escenarios.forEach(e => e.desc = describir(e.cambios));
+    ESCENARIOS = escenarios;
+    ESC_AUTO = false;
+    guardarLocal();
+    renderEscenarios();
+  }
+  toast(`Importadas ${data.length} historias`);
+}
+
+function filasExport(conResultado) {
+  return DATA.map(x => {
+    const fila = { "ID": x.id, "Prioridad": x.p, "Área": x.a, "Historia": x.t, "Responsable": x.r, "Entregable": x.e, "Horas": x.h, "Detalle": x.d };
+    if (conResultado) {
+      const s = state[x.id];
+      fila["Horas finales"] = s.h;
+      fila["Decisión"] = s.h === 0 ? "Postergar" : s.h < x.h ? "Reducir" : "Mantener";
+      fila["Comentario"] = s.nota;
+    } else {
+      ESCENARIOS.forEach(e => { fila[`Escenario ${e.k} - ${e.nombre}`] = (x.id in e.cambios) ? e.cambios[x.id] : ""; });
+    }
+    return fila;
+  });
+}
+
+function descargarExcel(filas, archivo) {
+  if (typeof XLSX === "undefined") { descargarCSV(filas, archivo.replace(/\.xlsx$/, ".csv")); return; }
+  const wb = XLSX.utils.book_new();
+  const hoja = XLSX.utils.json_to_sheet(filas);
+  hoja["!cols"] = Object.keys(filas[0] || {}).map(k => ({ wch: Math.min(60, Math.max(10, k.length + 2)) }));
+  XLSX.utils.book_append_sheet(wb, hoja, "Historias");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Clave", "Valor"], ["Titulo", CONFIG.titulo], ["Meta", CONFIG.meta], ["Horas resultado", total()]]), "Config");
+  XLSX.writeFile(wb, archivo);
+}
+
+function descargarCSV(filas, archivo) {
+  const enc = Object.keys(filas[0] || {});
+  const celda = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const txt = "\uFEFF" + [enc.map(celda).join(";"), ...filas.map(f => enc.map(k => celda(f[k])).join(";"))].join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([txt], { type: "text/csv;charset=utf-8" }));
+  a.download = archivo;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function proyeccion(activar) {
+  document.body.classList.toggle("proyeccion", activar);
+  if (activar && document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen().catch(() => {}); }
+  if (!activar && document.fullscreenElement) { document.exitFullscreen().catch(() => {}); }
+}
+
+/* --- EVENTOS --- */
+$("#escenarios").addEventListener("click", e => {
+  const b = e.target.closest(".esc");
+  if (!b) return;
+  const esc = ESCENARIOS[+b.dataset.i];
+  DATA.forEach(x => state[x.id].h = x.h);
+  Object.entries(esc.cambios).forEach(([id, h]) => { if (state[id]) state[id].h = h; });
+  guardarLocal();
+  renderTable();
+  renderResumen();
+  toast("Escenario " + esc.k + " aplicado");
+});
+
+$("#chips").addEventListener("click", e => {
+  const b = e.target.closest(".chip");
+  if (!b) return;
+  filtro = b.dataset.a;
+  renderChips();
+  renderTable();
+});
+
+$("#buscar").addEventListener("input", e => {
+  q = normalizar(e.target.value);
+  renderTable();
+});
+
+$("#reset").addEventListener("click", () => {
+  DATA.forEach(x => state[x.id] = { h: x.h, nota: "" });
+  guardarLocal();
+  renderTable();
+  renderResumen();
+  toast("Valores restablecidos");
+});
+
+$("#tbody").addEventListener("click", e => {
+  const b = e.target.closest(".switch button");
+  if (!b) return;
+  const id = b.closest("tr").dataset.id, x = DATA.find(d => d.id === id);
+  state[id].h = b.dataset.k === "p" ? 0 : x.h;
+  guardarLocal();
+  renderTable();
+  renderResumen();
+});
+
+$("#tbody").addEventListener("change", e => {
+  if (e.target.type !== "number") return;
+  const id = e.target.closest("tr").dataset.id, x = DATA.find(d => d.id === id);
+  let v = parseFloat(e.target.value);
+  if (isNaN(v) || v < 0) v = 0;
+  if (v > x.h) v = x.h;
+  state[id].h = Math.round(v * 10) / 10;
+  guardarLocal();
+  renderTable();
+  renderResumen();
+});
+
+$("#tbody").addEventListener("input", e => {
+  if (!e.target.classList.contains("nota")) return;
+  state[e.target.closest("tr").dataset.id].nota = e.target.value;
+  guardarLocal();
+  renderResumen();
+});
+
+$("#inMeta").addEventListener("change", e => {
+  const v = parseFloat(e.target.value);
+  if (isNaN(v) || v <= 0) {
+    e.target.value = CONFIG.meta;
+    toast("La meta tiene que ser mayor a 0");
+    return;
+  }
+  CONFIG.meta = Math.round(v * 10) / 10;
+  if (ESC_AUTO) ESCENARIOS = generarEscenariosAuto();
+  guardarLocal();
+  renderEncabezado();
+  renderEscenarios();
+  renderResumen();
+});
+
+$("#copiar").addEventListener("click", () => {
+  const t = total();
+  const cambios = DATA.filter(x => state[x.id].h < x.h);
+  let txt = `Resumen de priorización de horas\nHoras iniciales: ${fmt(INICIAL)} hs | Meta: ${fmt(CONFIG.meta)} hs | Resultado: ${fmt(t)} hs\n\nDecisiones:\n`;
+  txt += cambios.length ? cambios.map(x => {
+    const s = state[x.id];
+    return `- [${x.a}] ${x.t} (${x.id}): ${s.h === 0 ? "se posterga (-" + fmt(x.h) + " hs)" : "se reduce de " + fmt(x.h) + " a " + fmt(s.h) + " hs"}${s.nota ? " – " + s.nota : ""}`;
+  }).join("\n") : "- Sin cambios";
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(txt).then(() => toast("Resumen copiado"), () => prompt("Copiá el resumen:", txt));
+  } else {
+    prompt("Copiá el resumen:", txt);
+  }
+});
+
+$("#imprimir").addEventListener("click", () => window.print());
+
+$("#archivo").addEventListener("change", e => {
+  leerArchivo(e.target.files[0]);
+  e.target.value = "";
+});
+
+const drop = $("#drop");
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => leerArchivo(e.dataTransfer.files[0]));
+
+$("#plantilla").addEventListener("click", () => descargarExcel(filasExport(false), "Plantilla_priorizacion_horas.xlsx"));
+$("#exportar").addEventListener("click", () => descargarExcel(filasExport(true), "Resultado_priorizacion_horas.xlsx"));
+$("#ejemplo").addEventListener("click", () => {
+  localStorage.removeItem(STORAGE_KEY);
+  CONFIG = { titulo: "Priorización de horas · Compensaciones & Reclutamiento", meta: 200 };
+  cargarDatos(DATA_EJEMPLO.map(x => ({ ...x })), ESC_EJEMPLO, {}, "datos de ejemplo");
+  toast("Datos de ejemplo cargados");
+});
+
+$("#proyectar").addEventListener("click", () => proyeccion(true));
+$("#salirProy").addEventListener("click", () => proyeccion(false));
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) document.body.classList.remove("proyeccion"); });
+
+/* --- INICIALIZACIÓN --- */
+if (!restaurarLocal()) {
+  CONFIG = { titulo: "Priorización de horas · Compensaciones & Reclutamiento", meta: 200 };
+  cargarDatos(DATA_EJEMPLO.map(x => ({ ...x })), ESC_EJEMPLO, {}, "datos de ejemplo");
+}
