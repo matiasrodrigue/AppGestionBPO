@@ -1,4 +1,17 @@
 const STORAGE_KEY = "priorizacion_horas_v1";
+const SESSION_KEY = "priorizacion_sesion_usuario";
+
+/* --- CONFIGURACIÓN DE USUARIOS Y ÁREAS --- */
+const USUARIOS = {
+  "victoria@ypf.com": { nombre: "Victoria", area: "Desarrollo", clavesArea: ["desarrollo"], verHoras: false },
+  "carolina@ypf.com": { nombre: "Carolina", area: "Desarrollo", clavesArea: ["desarrollo"], verHoras: false },
+  "julieta@ypf.com":  { nombre: "Julieta",  area: "Compensaciones", clavesArea: ["compe", "compensaciones"], verHoras: false },
+  "eliana@ypf.com":   { nombre: "Eliana",   area: "Liderazgo", clavesArea: ["liderazgo"], verHoras: false },
+  "mery@ypf.com":     { nombre: "Mery",     area: "Reclutamiento", clavesArea: ["reclu", "reclutamiento"], verHoras: false },
+  "bpo@ypf.com":      { nombre: "BPO Admin", area: "Todas", clavesArea: null, verHoras: true }
+};
+
+let usuarioActual = null;
 
 let CONFIG = { titulo: "Priorización de horas · Mis Proyectos", meta: 200 };
 let DATA = [];
@@ -32,6 +45,61 @@ function toast(m) {
   t.classList.add("show");
   clearTimeout(toast._t);
   toast._t = setTimeout(() => t.classList.remove("show"), 2200);
+}
+
+/* --- CONTROL DE ACCESO Y VISIBILIDAD --- */
+function coincideAreaUsuario(areaItem) {
+  if (!usuarioActual || !usuarioActual.clavesArea) return true; // bpo@ypf.com ve todo
+  const norm = normalizar(areaItem);
+  return usuarioActual.clavesArea.some(clave => norm.includes(clave));
+}
+
+function datosVisibles() {
+  return DATA.filter(coincideAreaUsuario);
+}
+
+function aplicarPermisosUsuario() {
+  if (!usuarioActual) {
+    $("#loginOverlay").style.display = "flex";
+    $("#appWrap").style.display = "none";
+    $("#userBar").style.display = "none";
+    return;
+  }
+
+  $("#loginOverlay").style.display = "none";
+  $("#appWrap").style.display = "block";
+  $("#userBar").style.display = "flex";
+  $("#userInfo").textContent = `${usuarioActual.email} · Área: ${usuarioActual.area}`;
+
+  // Ocultar o mostrar horas según el rol
+  document.body.classList.toggle("sin-horas", !usuarioActual.verHoras);
+
+  // Si tiene área fija, ocultamos los chips de filtro de otras áreas
+  $("#filtroAreaWrap").style.display = usuarioActual.verHoras ? "flex" : "none";
+  filtro = "Todas";
+  renderAll();
+}
+
+function iniciarSesion(emailRaw) {
+  const email = normalizar(emailRaw);
+  const perfil = USUARIOS[email];
+  if (!perfil) {
+    $("#loginError").textContent = "Correo no autorizado. Verificá el mail ingresado.";
+    return false;
+  }
+  usuarioActual = { email, ...perfil };
+  sessionStorage.setItem(SESSION_KEY, email);
+  $("#loginError").textContent = "";
+  aplicarPermisosUsuario();
+  return true;
+}
+
+function cerrarSesion() {
+  usuarioActual = null;
+  sessionStorage.removeItem(SESSION_KEY);
+  $("#loginEmail").value = "";
+  $("#loginError").textContent = "";
+  aplicarPermisosUsuario();
 }
 
 /* --- PERSISTENCIA EN LOCALSTORAGE --- */
@@ -145,9 +213,20 @@ function describir(cambios) {
 
 /* --- RENDERIZADO --- */
 function renderEncabezado() {
-  $("#titulo").textContent = CONFIG.titulo;
-  document.title = CONFIG.titulo;
-  $("#subtitulo").innerHTML = `Objetivo: pasar de <b>${fmt(INICIAL)} hs</b> a <b>${fmt(CONFIG.meta)} hs</b> decidiendo junto al usuario qué historias se postergan o se reducen.`;
+  const esBpo = usuarioActual && usuarioActual.verHoras;
+  const tituloMostrar = esBpo
+    ? CONFIG.titulo
+    : `Priorización de demandas · Área ${usuarioActual ? usuarioActual.area : ""}`;
+
+  $("#titulo").textContent = tituloMostrar;
+  document.title = tituloMostrar;
+
+  if (esBpo) {
+    $("#subtitulo").innerHTML = `Objetivo: pasar de <b>${fmt(INICIAL)} hs</b> a <b>${fmt(CONFIG.meta)} hs</b> decidiendo junto al usuario qué historias se postergan o se reducen.`;
+  } else {
+    $("#subtitulo").textContent = "Revisá las demandas de tu área y definí cuáles se mantienen o se postergan.";
+  }
+
   $("#kInicial").textContent = fmt(INICIAL);
   $("#inMeta").value = CONFIG.meta;
   $("#lgMeta").textContent = `Meta: ${fmt(CONFIG.meta)} hs`;
@@ -155,6 +234,7 @@ function renderEncabezado() {
 }
 
 function renderEscenarios() {
+  if (!usuarioActual || !usuarioActual.verHoras) return;
   $("#escenarios").innerHTML = ESCENARIOS.length ? ESCENARIOS.map((e, i) => {
     const t = totalEsc(e), dif = INICIAL - t, ok = t <= CONFIG.meta;
     return `<button type="button" class="esc" data-i="${i}"><b>${escHTML(e.k)} · ${escHTML(e.nombre)}</b>
@@ -169,7 +249,8 @@ function renderChips() {
 }
 
 function renderTable() {
-  const rows = DATA.filter(x => {
+  const baseData = datosVisibles();
+  const rows = baseData.filter(x => {
     const pasaArea = (filtro === "Todas" || x.a === filtro);
     const textoCompleto = normalizar(`${x.id} ${x.t} ${x.r} ${x.e} ${x.d}`);
     const pasaBusqueda = (q === "" || textoCompleto.includes(q));
@@ -184,7 +265,7 @@ function renderTable() {
       <td><div class="tit">${escHTML(x.t)}</div><div class="dm">${escHTML(x.id)}</div>
         ${x.d ? `<details><summary>Ver detalle</summary><p>${escHTML(x.d)}</p></details>` : ""}</td>
       <td>${escHTML(x.r)}</td><td>${escHTML(x.e)}</td>
-      <td class="hrs"><input type="number" min="0" max="${x.h}" step="0.5" value="${s.h}" aria-label="Horas ${escHTML(x.t)}"><div class="orig">Est.: ${fmt(x.h)} hs</div></td>
+      <td class="hrs col-horas"><input type="number" min="0" max="${x.h}" step="0.5" value="${s.h}" aria-label="Horas ${escHTML(x.t)}"><div class="orig">Est.: ${fmt(x.h)} hs</div></td>
       <td><div class="switch"><button type="button" data-k="k" class="${!off ? 'act-k' : ''}">Mantener</button><button type="button" data-k="p" class="${off ? 'act-p' : ''}">Postergar</button></div></td>
       <td><input class="nota" type="text" placeholder="Motivo / acuerdo" value="${escHTML(s.nota)}" aria-label="Comentario"></td>
     </tr>`;
@@ -192,40 +273,54 @@ function renderTable() {
 }
 
 function renderResumen() {
-  const t = total(), meta = CONFIG.meta, falta = t - meta;
-  $("#kActual").textContent = fmt(t);
-  $("#kFalta").textContent = fmt(falta > 0 ? falta : 0);
-  $("#kpiActual").className = "kpi " + (falta <= 0 ? "ok" : "");
-  $("#kpiFalta").className = "kpi " + (falta > 0 ? "bad" : "ok");
+  const esBpo = usuarioActual && usuarioActual.verHoras;
 
-  const e = $("#estado");
-  if (falta > 0) {
-    e.className = "estado bad";
-    e.textContent = `Faltan ${fmt(falta)} hs para llegar a ${fmt(meta)}`;
-  } else {
-    e.className = "estado ok";
-    e.textContent = falta === 0 ? `✔ Meta alcanzada: ${fmt(meta)} hs` : `✔ Meta alcanzada: ${fmt(t)} hs (${fmt(-falta)} hs de margen)`;
+  if (esBpo) {
+    const t = total(), meta = CONFIG.meta, falta = t - meta;
+    $("#kActual").textContent = fmt(t);
+    $("#kFalta").textContent = fmt(falta > 0 ? falta : 0);
+    $("#kpiActual").className = "kpi " + (falta <= 0 ? "ok" : "");
+    $("#kpiFalta").className = "kpi " + (falta > 0 ? "bad" : "ok");
+
+    const e = $("#estado");
+    if (falta > 0) {
+      e.className = "estado bad";
+      e.textContent = `Faltan ${fmt(falta)} hs para llegar a ${fmt(meta)}`;
+    } else {
+      e.className = "estado ok";
+      e.textContent = falta === 0 ? `✔ Meta alcanzada: ${fmt(meta)} hs` : `✔ Meta alcanzada: ${fmt(t)} hs (${fmt(-falta)} hs de margen)`;
+    }
+
+    const base = Math.max(INICIAL, 1);
+    const f = $("#fill");
+    f.style.width = Math.min(100, t / base * 100) + "%";
+    f.classList.toggle("over", falta > 0);
+    $("#target").style.left = Math.min(99.5, meta / base * 100) + "%";
+
+    $("#areas").innerHTML = AREAS.map(a => {
+      const items = DATA.filter(x => x.a === a);
+      const ini = items.reduce((s, x) => s + x.h, 0), act = items.reduce((s, x) => s + state[x.id].h, 0);
+      return `<div class="area"><div class="n">${escHTML(a)}</div><div class="h">${fmt(act)} hs</div><div class="d">${ini - act > 0 ? '−' + fmt(ini - act) + ' hs' : ''}</div></div>`;
+    }).join("");
   }
 
-  const base = Math.max(INICIAL, 1);
-  const f = $("#fill");
-  f.style.width = Math.min(100, t / base * 100) + "%";
-  f.classList.toggle("over", falta > 0);
-  $("#target").style.left = Math.min(99.5, meta / base * 100) + "%";
-
-  $("#areas").innerHTML = AREAS.map(a => {
-    const items = DATA.filter(x => x.a === a);
-    const ini = items.reduce((s, x) => s + x.h, 0), act = items.reduce((s, x) => s + state[x.id].h, 0);
-    return `<div class="area"><div class="n">${escHTML(a)}</div><div class="h">${fmt(act)} hs</div><div class="d">${ini - act > 0 ? '−' + fmt(ini - act) + ' hs' : ''}</div></div>`;
-  }).join("");
-
-  const cambios = DATA.filter(x => state[x.id].h < x.h);
+  // Decisiones tomadas (filtradas por área si no es BPO, y sin mostrar horas)
+  const cambios = datosVisibles().filter(x => state[x.id].h < x.h);
   $("#decisiones").innerHTML = cambios.length ? "<ul>" + cambios.map(x => {
     const s = state[x.id];
-    const acc = s.h === 0 ? `<b style="color:var(--rojo)">Se posterga</b> (−${fmt(x.h)} hs)` : `<b style="color:var(--azul2)">Se reduce</b> de ${fmt(x.h)} a ${fmt(s.h)} hs (−${fmt(x.h - s.h)} hs)`;
+    let acc = "";
+    if (esBpo) {
+      acc = s.h === 0
+        ? `<b style="color:var(--rojo)">Se posterga</b> (−${fmt(x.h)} hs)`
+        : `<b style="color:var(--azul2)">Se reduce</b> de ${fmt(x.h)} a ${fmt(s.h)} hs (−${fmt(x.h - s.h)} hs)`;
+    } else {
+      acc = s.h === 0
+        ? `<b style="color:var(--rojo)">Se posterga</b>`
+        : `<b style="color:var(--azul2)">Se reduce alcance</b>`;
+    }
     return `<li>[${escHTML(x.a)}] ${escHTML(x.t)} – ${escHTML(x.id)}: ${acc}${s.nota ? " · <i>" + escHTML(s.nota) + "</i>" : ""}</li>`;
   }).join("") + "</ul>"
-    : `<p class="vacio">Todavía no hay cambios. Usá un escenario o marcá “Postergar” / ajustá horas en la tabla.</p>`;
+    : `<p class="vacio">Todavía no hay cambios. Marcá “Postergar” en las historias que correspondan.</p>`;
 }
 
 function renderAll() {
@@ -411,6 +506,13 @@ function proyeccion(activar) {
 }
 
 /* --- EVENTOS --- */
+$("#loginForm").addEventListener("submit", e => {
+  e.preventDefault();
+  iniciarSesion($("#loginEmail").value);
+});
+
+$("#btnLogout").addEventListener("click", cerrarSesion);
+
 $("#escenarios").addEventListener("click", e => {
   const b = e.target.closest(".esc");
   if (!b) return;
@@ -437,7 +539,7 @@ $("#buscar").addEventListener("input", e => {
 });
 
 $("#reset").addEventListener("click", () => {
-  DATA.forEach(x => state[x.id] = { h: x.h, nota: "" });
+  datosVisibles().forEach(x => state[x.id] = { h: x.h, nota: "" });
   guardarLocal();
   renderTable();
   renderResumen();
@@ -489,13 +591,20 @@ $("#inMeta").addEventListener("change", e => {
 });
 
 $("#copiar").addEventListener("click", () => {
-  const t = total();
-  const cambios = DATA.filter(x => state[x.id].h < x.h);
-  let txt = `Resumen de priorización de horas\nHoras iniciales: ${fmt(INICIAL)} hs | Meta: ${fmt(CONFIG.meta)} hs | Resultado: ${fmt(t)} hs\n\nDecisiones:\n`;
+  const esBpo = usuarioActual && usuarioActual.verHoras;
+  const cambios = datosVisibles().filter(x => state[x.id].h < x.h);
+  let txt = esBpo
+    ? `Resumen de priorización de horas\nHoras iniciales: ${fmt(INICIAL)} hs | Meta: ${fmt(CONFIG.meta)} hs | Resultado: ${fmt(total())} hs\n\nDecisiones:\n`
+    : `Resumen de priorización de demandas · Área ${usuarioActual.area}\n\nDecisiones:\n`;
+
   txt += cambios.length ? cambios.map(x => {
     const s = state[x.id];
-    return `- [${x.a}] ${x.t} (${x.id}): ${s.h === 0 ? "se posterga (-" + fmt(x.h) + " hs)" : "se reduce de " + fmt(x.h) + " a " + fmt(s.h) + " hs"}${s.nota ? " – " + s.nota : ""}`;
+    const detalleCambio = esBpo
+      ? (s.h === 0 ? `se posterga (-${fmt(x.h)} hs)` : `se reduce de ${fmt(x.h)} a ${fmt(s.h)} hs`)
+      : (s.h === 0 ? "se posterga" : "se reduce alcance");
+    return `- [${x.a}] ${x.t} (${x.id}): ${detalleCambio}${s.nota ? " – " + s.nota : ""}`;
   }).join("\n") : "- Sin cambios";
+
   if (navigator.clipboard) {
     navigator.clipboard.writeText(txt).then(() => toast("Resumen copiado"), () => prompt("Copiá el resumen:", txt));
   } else {
@@ -583,4 +692,11 @@ document.addEventListener("fullscreenchange", () => { if (!document.fullscreenEl
 if (!restaurarLocal()) {
   CONFIG = { titulo: "Priorización de horas · Compensaciones & Reclutamiento", meta: 200 };
   cargarDatos(DATA_EJEMPLO.map(x => ({ ...x })), ESC_EJEMPLO, {}, "datos de ejemplo");
+}
+
+const mailGuardado = sessionStorage.getItem(SESSION_KEY);
+if (mailGuardado && USUARIOS[mailGuardado]) {
+  iniciarSesion(mailGuardado);
+} else {
+  aplicarPermisosUsuario();
 }
