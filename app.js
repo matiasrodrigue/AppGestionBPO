@@ -517,6 +517,57 @@ drop.addEventListener("drop", e => leerArchivo(e.dataTransfer.files[0]));
 
 $("#plantilla").addEventListener("click", () => descargarExcel(filasExport(false), "Plantilla_priorizacion_horas.xlsx"));
 $("#exportar").addEventListener("click", () => descargarExcel(filasExport(true), "Resultado_priorizacion_horas.xlsx"));
+
+/* --- GUARDAR Y ABRIR JSON --- */
+$("#exportarJson").addEventListener("click", () => {
+  const payload = {
+    fechaGuardado: new Date().toISOString(),
+    CONFIG,
+    DATA,
+    ESCENARIOS,
+    ESC_AUTO,
+    state
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "priorizacion_horas.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast("Archivo JSON descargado");
+});
+
+$("#archivoJson").addEventListener("change", e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const json = JSON.parse(ev.target.result);
+      if (!Array.isArray(json.DATA)) throw new Error("El archivo no tiene el formato esperado.");
+
+      DATA = json.DATA;
+      CONFIG = { ...CONFIG, ...json.CONFIG };
+      ESCENARIOS = json.ESCENARIOS || [];
+      ESC_AUTO = Boolean(json.ESC_AUTO);
+      ORIGEN_ACTUAL = file.name;
+      INICIAL = DATA.reduce((s, x) => s + x.h, 0);
+      AREAS = [...new Set(DATA.map(x => x.a))];
+      state = json.state || {};
+      DATA.forEach(x => { if (!state[x.id]) state[x.id] = { h: x.h, nota: "" }; });
+
+      $("#fuente").textContent = `Origen de los datos: ${file.name} · ${DATA.length} historias · ${AREAS.length} áreas`;
+      guardarLocal();
+      renderAll();
+      toast("Sesión JSON cargada correctamente");
+    } catch (err) {
+      alert("No se pudo leer el archivo JSON: " + err.message);
+    }
+  };
+  reader.readAsText(file, "UTF-8");
+  e.target.value = "";
+});
+
 $("#ejemplo").addEventListener("click", () => {
   localStorage.removeItem(STORAGE_KEY);
   CONFIG = { titulo: "Priorización de horas · Compensaciones & Reclutamiento", meta: 200 };
