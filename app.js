@@ -76,7 +76,7 @@ function aplicarPermisosUsuario() {
   if (userBar) userBar.style.display = "flex";
   if ($("#userInfo")) $("#userInfo").textContent = `${usuarioActual.email} · Área: ${usuarioActual.area}`;
 
-  // Solo bpo@ypf.com puede ver horas
+  // Solo bpo@ypf.com puede ver horas y paneles de gestión de horas
   document.body.classList.toggle("sin-horas", !usuarioActual.verHoras);
 
   // Si tiene área fija, ocultamos los chips de filtro de otras áreas
