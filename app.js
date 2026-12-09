@@ -1283,6 +1283,7 @@ function registrarEventos() {
     if (e.key === "Escape") {
       cerrarModalEtapa();
       cerrarModalAreaEntregable();
+      if (dropdownAbierto) toggleDropdownNotif(false);
     }
   });
 
