@@ -276,6 +276,27 @@ function renderNotificaciones() {
   `).join("");
 }
 
+function posicionarDropdownNotif() {
+  const dd = $("#notifDropdown");
+  const headerEl = $("header");
+  if (!dd || !dropdownAbierto) return;
+
+  if (window.innerWidth <= 640) {
+    const hRect = headerEl ? headerEl.getBoundingClientRect() : null;
+    const topPos = hRect ? Math.max(12, Math.round(hRect.bottom + 8)) : 176;
+    const maxH = Math.min(270, Math.max(150, window.innerHeight - topPos - 24));
+    dd.style.top = `${topPos}px`;
+    dd.style.maxHeight = `${maxH}px`;
+    const list = dd.querySelector(".notif-list");
+    if (list) list.style.maxHeight = `${Math.max(100, maxH - 56)}px`;
+  } else {
+    dd.style.top = "";
+    dd.style.maxHeight = "";
+    const list = dd.querySelector(".notif-list");
+    if (list) list.style.maxHeight = "";
+  }
+}
+
 function toggleDropdownNotif(forzarEstado) {
   const dd = $("#notifDropdown");
   const btn = $("#btnBell");
@@ -283,7 +304,10 @@ function toggleDropdownNotif(forzarEstado) {
   dropdownAbierto = typeof forzarEstado === "boolean" ? forzarEstado : !dropdownAbierto;
   dd.classList.toggle("open", dropdownAbierto);
   btn.setAttribute("aria-expanded", String(dropdownAbierto));
-  if (dropdownAbierto) renderNotificaciones();
+  if (dropdownAbierto) {
+    renderNotificaciones();
+    posicionarDropdownNotif();
+  }
 }
 
 function enfocarHistoriaEnTabla(itemId) {
@@ -1273,8 +1297,12 @@ function registrarEventos() {
     });
   }
 
+  window.addEventListener("resize", () => {
+    if (dropdownAbierto) posicionarDropdownNotif();
+  });
+
   document.addEventListener("click", e => {
-    if (dropdownAbierto && !e.target.closest("#notifWrap")) {
+    if (dropdownAbierto && !e.target.closest("#notifWrap") && !e.target.closest("#notifDropdown")) {
       toggleDropdownNotif(false);
     }
   });
