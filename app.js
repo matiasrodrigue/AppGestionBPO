@@ -3,7 +3,7 @@ const SESSION_KEY = "priorizacion_sesion_usuario";
 const NOTIF_KEY = "priorizacion_notificaciones_por_usuario_v4";
 
 const USUARIOS = {
-  "veronica@ypf.com": { nombre: "Veronica", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
+  "veronica.cornes@ypf.com": { nombre: "Veronica", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
   "carolina@ypf.com": { nombre: "Carolina", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
   "julieta@ypf.com":  { nombre: "Julieta",  area: "Compensaciones", clavesArea: ["compe", "compensaciones"], verHoras: false },
   "eliana@ypf.com":   { nombre: "Eliana",   area: "Liderazgo", clavesArea: ["lider", "liderazgo"], verHoras: false },
