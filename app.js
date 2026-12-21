@@ -5,12 +5,12 @@ const NOTIF_KEY = "priorizacion_notificaciones_por_usuario_v4";
 const ESTADOS_PERMITIDOS = ["Finalizada", "En curso", "Listo"];
 
 const USUARIOS = {
-  "veronica@ypf.com": { nombre: "Veronica", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
-  "carolina@ypf.com": { nombre: "Carolina", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
-  "julieta@ypf.com":  { nombre: "Julieta",  area: "Compensaciones", clavesArea: ["compe", "compensaciones"], verHoras: false },
-  "eliana@ypf.com":   { nombre: "Eliana",   area: "Liderazgo", clavesArea: ["lider", "liderazgo"], verHoras: false },
-  "mery@ypf.com":     { nombre: "Mery",     area: "Reclutamiento", clavesArea: ["reclu", "reclutamiento"], verHoras: false },
-  "bpo@ypf.com":      { nombre: "BPO Admin", area: "Todas", clavesArea: null, verHoras: true }
+  "veronica.cornes@ypf.com": { nombre: "Veronica", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
+  "carolina.woodgate@ypf.com": { nombre: "Carolina", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
+  "julieta.iglesias@ypf.com":  { nombre: "Julieta",  area: "Compensaciones", clavesArea: ["compe", "compensaciones"], verHoras: false },
+  "eliana.s.trujillo@ypf.com":   { nombre: "Eliana",   area: "Liderazgo", clavesArea: ["lider", "liderazgo"], verHoras: false },
+  "maria.cuestas@ypf.com":     { nombre: "Mery",     area: "Reclutamiento", clavesArea: ["reclu", "reclutamiento"], verHoras: false },
+  "matiasagustin.rodriguez@ypf.com":      { nombre: "BPO Admin", area: "Todas", clavesArea: null, verHoras: true }
 };
 
 let usuarioActual = null;
