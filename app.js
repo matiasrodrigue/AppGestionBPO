@@ -2,13 +2,15 @@ const STORAGE_KEY = "priorizacion_horas_v1";
 const SESSION_KEY = "priorizacion_sesion_usuario";
 const NOTIF_KEY = "priorizacion_notificaciones_por_usuario_v4";
 
+const ESTADOS_PERMITIDOS = ["Finalizada", "En curso", "Listo"];
+
 const USUARIOS = {
-  "veronica.cornes@ypf.com": { nombre: "Veronica", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
-  "carolina.woodgate@ypf.com": { nombre: "Carolina", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
-  "julieta.iglesias@ypf.com":  { nombre: "Julieta",  area: "Compensaciones", clavesArea: ["compe", "compensaciones"], verHoras: false },
-  "eliana.s.trujillo@ypf.com":   { nombre: "Eliana",   area: "Liderazgo", clavesArea: ["lider", "liderazgo"], verHoras: false },
-  "maria.cuestas@ypf.com":     { nombre: "Mery",     area: "Reclutamiento", clavesArea: ["reclu", "reclutamiento"], verHoras: false },
-  "matiasagustin.rodriguez@ypf.com":      { nombre: "BPO Admin", area: "Todas", clavesArea: null, verHoras: true }
+  "veronica@ypf.com": { nombre: "Veronica", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
+  "carolina@ypf.com": { nombre: "Carolina", area: "Desarrollo", clavesArea: ["desa", "desarrollo"], verHoras: false },
+  "julieta@ypf.com":  { nombre: "Julieta",  area: "Compensaciones", clavesArea: ["compe", "compensaciones"], verHoras: false },
+  "eliana@ypf.com":   { nombre: "Eliana",   area: "Liderazgo", clavesArea: ["lider", "liderazgo"], verHoras: false },
+  "mery@ypf.com":     { nombre: "Mery",     area: "Reclutamiento", clavesArea: ["reclu", "reclutamiento"], verHoras: false },
+  "bpo@ypf.com":      { nombre: "BPO Admin", area: "Todas", clavesArea: null, verHoras: true }
 };
 
 let usuarioActual = null;
@@ -42,6 +44,39 @@ const colorArea = a => {
   const [bg, fg] = PALETA[Math.max(0, AREAS.indexOf(a)) % PALETA.length];
   return `background:${bg};color:${fg}`;
 };
+
+function claseBadgeEstado(estadoRaw) {
+  const norm = normalizar(estadoRaw);
+  if (/finaliz|terminad|complet|cerrad|hecho/.test(norm)) return "fin";
+  if (/listo/.test(norm)) return "listo";
+  if (/curso|progres|desarroll|testing|prueba/.test(norm)) return "curso";
+  if (/pendient|analisis|espera|por hacer/.test(norm)) return "pend";
+  if (/posterg|cancel|frenad|bloquead/.test(norm)) return "post";
+  return "otro";
+}
+
+function renderBadgeEstado(estadoRaw) {
+  const texto = String(estadoRaw ?? "").trim() || "Sin estado";
+  const cls = claseBadgeEstado(texto);
+  return `<span class="badge-estado ${cls}">${escHTML(texto)}</span>`;
+}
+
+function renderEstadoCelda(item, esBpo) {
+  const estadoActual = String(item.es ?? "").trim() || "En curso";
+  if (!esBpo) {
+    return renderBadgeEstado(estadoActual);
+  }
+  const cls = claseBadgeEstado(estadoActual);
+  const opciones = ESTADOS_PERMITIDOS.includes(estadoActual)
+    ? ESTADOS_PERMITIDOS
+    : [estadoActual, ...ESTADOS_PERMITIDOS];
+
+  return `
+    <select class="estado-select ${cls}" aria-label="Estado de ${escHTML(item.t)}">
+      ${opciones.map(op => `<option value="${escHTML(op)}" ${op === estadoActual ? "selected" : ""}>${escHTML(op)}</option>`).join("")}
+    </select>
+  `;
+}
 
 function toast(m) {
   const t = $("#toast");
@@ -79,6 +114,7 @@ function crearSnapshotActual() {
     snap[x.id] = {
       h: Number(s.h),
       nota: String(s.nota ?? "").trim(),
+      es: String(x.es ?? "").trim(),
       area: x.a,
       titulo: x.t
     };
@@ -153,16 +189,24 @@ function registrarActualizacionItem(itemId, motivoManual = "") {
   const item = DATA.find(d => d.id === itemId);
   if (!item) return;
   const actual = state[itemId] || { h: item.h, nota: "" };
-  const prev = snapshotPrevio[itemId] || { h: item.h, nota: "" };
+  const prev = snapshotPrevio[itemId] || { h: item.h, nota: "", es: item.es || "" };
 
   const notaActual = String(actual.nota ?? "").trim();
   const notaPrev = String(prev.nota ?? "").trim();
   const cambioComentario = notaActual !== notaPrev;
   const tieneComentarioNuevo = cambioComentario && notaActual !== "";
   const comentarioEliminado = cambioComentario && notaActual === "";
+
+  const estadoActual = String(item.es ?? "").trim();
+  const estadoPrev = String(prev.es ?? "").trim();
+  const cambioEstado = estadoActual !== estadoPrev;
+
   const estaPostergada = Number(actual.h) <= 0;
 
   const detallesBpo = [];
+  if (cambioEstado) {
+    detallesBpo.push(`estado cambiado de "${estadoPrev || "Sin estado"}" a "${estadoActual}"`);
+  }
   if (Number(actual.h) !== Number(prev.h)) {
     if (Number(actual.h) === 0) {
       detallesBpo.push("historia postergada (0 hs)");
@@ -199,12 +243,11 @@ function registrarActualizacionItem(itemId, motivoManual = "") {
       return;
     }
 
-    if (comentarioEliminado) {
-      notifPorUsuario[k] = asegurarBandejaUsuario(k).filter(n => n.itemId !== itemId);
-      return;
-    }
+    if (cambioEstado || tieneComentarioNuevo) {
+      const partes = [];
+      if (cambioEstado) partes.push(`Tu historia cambió de estado a "${estadoActual}"`);
+      if (tieneComentarioNuevo) partes.push("Tenés un nuevo comentario");
 
-    if (tieneComentarioNuevo) {
       const bandeja = asegurarBandejaUsuario(k).filter(n => n.itemId !== itemId);
       bandeja.unshift({
         id: `${itemId}-${k}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -212,11 +255,13 @@ function registrarActualizacionItem(itemId, motivoManual = "") {
         area: item.a,
         postergada: estaPostergada,
         titulo: `${item.id} · ${item.t}`,
-        mensaje: "Tenés un nuevo comentario",
+        mensaje: partes.join(" · "),
         fecha: horaActual,
         leida: false
       });
       notifPorUsuario[k] = bandeja.slice(0, 40);
+    } else if (comentarioEliminado) {
+      notifPorUsuario[k] = asegurarBandejaUsuario(k).filter(n => n.itemId !== itemId);
     } else if (Number(actual.h) !== Number(prev.h)) {
       asegurarBandejaUsuario(k).forEach(n => {
         if (n.itemId === itemId) n.postergada = estaPostergada;
@@ -227,6 +272,7 @@ function registrarActualizacionItem(itemId, motivoManual = "") {
   snapshotPrevio[itemId] = {
     h: Number(actual.h),
     nota: notaActual,
+    es: estadoActual,
     area: item.a,
     titulo: item.t
   };
@@ -672,6 +718,7 @@ function abrirModalAreaEntregable(catSeleccionada) {
               <span class="area-pill-prio">P${escHTML(x.p)}</span>
               <span class="area-pill-id">${escHTML(x.id)}</span>
               <span class="tag" style="${colorArea(x.a)}">${escHTML(x.a)}</span>
+              ${renderBadgeEstado(x.es)}
             </div>
           </div>
           <div class="area-popup-tit">${escHTML(x.t)}</div>
@@ -732,6 +779,7 @@ function abrirModalEtapa(etapa) {
             <div>
               <span class="prio">P${x.p}</span> ·
               <span class="tag" style="${colorArea(x.a)}">${escHTML(x.a)}</span>
+              ${renderBadgeEstado(x.es)}
               <span class="modal-item-title"> ${escHTML(x.t)}</span>
               <span class="dm"> (${escHTML(x.id)})</span>
             </div>
@@ -959,7 +1007,7 @@ function renderTable() {
   const rows = baseData.filter(x => {
     const pasaArea = (!esBpo || filtro === "Todas" || x.a === filtro);
     const pasaEntregable = (esBpo || filtroEntregable === "Todos" || filtroEntregable === "TOTAL" || categoriaEntregable(x.e) === filtroEntregable);
-    const textoCompleto = normalizar(`${x.id} ${x.t} ${x.r} ${x.e} ${x.d} ${(state[x.id] && state[x.id].nota) || ""}`);
+    const textoCompleto = normalizar(`${x.id} ${x.es || ""} ${x.t} ${x.r} ${x.e} ${x.d} ${(state[x.id] && state[x.id].nota) || ""}`);
     const pasaBusqueda = (q === "" || textoCompleto.includes(q));
     return pasaArea && pasaEntregable && pasaBusqueda;
   });
@@ -970,6 +1018,7 @@ function renderTable() {
     return `<tr class="${off ? 'off' : parc ? 'parcial' : ''}" data-id="${escHTML(x.id)}">
       <td class="prio">P${x.p}</td>
       <td><span class="tag" style="${colorArea(x.a)}">${escHTML(x.a)}</span></td>
+      <td>${renderEstadoCelda(x, esBpo)}</td>
       <td><div class="tit">${escHTML(x.t)}</div><div class="dm">${escHTML(x.id)}</div>
         ${x.d ? `<details><summary>Ver detalle</summary><p>${escHTML(x.d)}</p></details>` : ""}</td>
       <td>${escHTML(x.r)}</td><td>${escHTML(x.e)}</td>
@@ -977,7 +1026,7 @@ function renderTable() {
       <td class="col-decision"><div class="switch"><button type="button" data-k="k" class="${!off ? 'act-k' : ''}">Mantener</button><button type="button" data-k="p" class="${off ? 'act-p' : ''}">Postergar</button></div></td>
       <td>${renderComentarioCelda(s.nota, esBpo)}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="${esBpo ? 8 : 6}" style="text-align:center;color:var(--sub)">Sin resultados</td></tr>`;
+  }).join("") || `<tr><td colspan="${esBpo ? 9 : 7}" style="text-align:center;color:var(--sub)">Sin resultados</td></tr>`;
 }
 
 function renderResumen() {
@@ -1031,6 +1080,7 @@ function renderResumen() {
             return `
               <li data-post-id="${escHTML(x.id)}">
                 <span class="tag" style="${colorArea(x.a)}">${escHTML(x.a)}</span>
+                ${renderBadgeEstado(x.es)}
                 <b>${escHTML(x.t)}</b> <span class="dm">(${escHTML(x.id)})</span> ·
                 <b style="color:var(--rojo)">Postergada</b>
                 ${x.r ? `<span class="dm"> · Resp.: ${escHTML(x.r)}</span>` : ""}
@@ -1050,7 +1100,7 @@ function renderResumen() {
       const acc = s.h === 0
         ? `<b style="color:var(--rojo)">Se posterga</b> (−${fmt(x.h)} hs)`
         : `<b style="color:var(--azul2)">Se reduce</b> de ${fmt(x.h)} a ${fmt(s.h)} hs (−${fmt(x.h - s.h)} hs)`;
-      return `<li data-post-id="${escHTML(x.id)}">[${escHTML(x.a)}] ${escHTML(x.t)} – ${escHTML(x.id)}: ${acc}${s.nota ? " · <i>" + escHTML(s.nota) + "</i>" : ""}</li>`;
+      return `<li data-post-id="${escHTML(x.id)}">[${escHTML(x.a)}] ${x.es ? `(${escHTML(x.es)}) ` : ""}${escHTML(x.t)} – ${escHTML(x.id)}: ${acc}${s.nota ? " · <i>" + escHTML(s.nota) + "</i>" : ""}</li>`;
     }).join("") + "</ul>"
       : `<p class="vacio">Todavía no hay cambios registrados.</p>`;
   }
@@ -1073,6 +1123,7 @@ const COLUMNAS = {
   id: ["id", "demanda", "nro demanda", "numero de demanda", "dmnd", "codigo"],
   p: ["prioridad", "prio", "prio.", "p"],
   a: ["area"],
+  es: ["estado", "status", "situacion"],
   t: ["historia", "historia / demanda", "titulo", "nombre"],
   r: ["responsable"],
   e: ["entregable"],
@@ -1205,6 +1256,7 @@ function procesarFilas(filas, config, nombreArchivo) {
       id, t,
       p: pm ? Number(pm[0]) : 9,
       a: String(col.a ? f[col.a] : "").trim() || "Sin área",
+      es: String(col.es ? f[col.es] : "").trim() || "Sin estado",
       r: String(col.r ? f[col.r] : "").trim() || "Sin asignar",
       e: String(col.e ? f[col.e] : "").trim(),
       h: num(f[col.h]) || 0,
@@ -1241,7 +1293,17 @@ function procesarFilas(filas, config, nombreArchivo) {
 
 function filasExport(conResultado) {
   return DATA.map(x => {
-    const fila = { "ID": x.id, "Prioridad": x.p, "Área": x.a, "Historia": x.t, "Responsable": x.r, "Entregable": x.e, "Horas": x.h, "Detalle": x.d };
+    const fila = {
+      "ID": x.id,
+      "Prioridad": x.p,
+      "Área": x.a,
+      "Estado": x.es || "",
+      "Historia": x.t,
+      "Responsable": x.r,
+      "Entregable": x.e,
+      "Horas": x.h,
+      "Detalle": x.d
+    };
     if (conResultado) {
       const s = state[x.id] || { h: x.h, nota: "" };
       fila["Horas finales"] = s.h;
@@ -1315,12 +1377,8 @@ function registrarEventos() {
     }
   });
 
-  if ($("#btnCerrarModalArea")) {
-    $("#btnCerrarModalArea").addEventListener("click", cerrarModalAreaEntregable);
-  }
-  if ($("#btnCerrarAreaModalBtn")) {
-    $("#btnCerrarAreaModalBtn").addEventListener("click", cerrarModalAreaEntregable);
-  }
+  if ($("#btnCerrarModalArea")) $("#btnCerrarModalArea").addEventListener("click", cerrarModalAreaEntregable);
+  if ($("#btnCerrarAreaModalBtn")) $("#btnCerrarAreaModalBtn").addEventListener("click", cerrarModalAreaEntregable);
   if ($("#btnVerTodasAreaModal")) {
     $("#btnVerTodasAreaModal").addEventListener("click", () => {
       filtroEntregable = "Todos";
@@ -1345,9 +1403,7 @@ function registrarEventos() {
     });
   }
 
-  if ($("#btnCerrarModalEtapa")) {
-    $("#btnCerrarModalEtapa").addEventListener("click", cerrarModalEtapa);
-  }
+  if ($("#btnCerrarModalEtapa")) $("#btnCerrarModalEtapa").addEventListener("click", cerrarModalEtapa);
   if ($("#modalEtapa")) {
     $("#modalEtapa").addEventListener("click", e => {
       if (e.target === $("#modalEtapa")) cerrarModalEtapa();
@@ -1414,12 +1470,8 @@ function registrarEventos() {
     });
   }
 
-  if ($("#btnResumenDemandas")) {
-    $("#btnResumenDemandas").addEventListener("click", () => cambiarPantalla("dashboard"));
-  }
-  if ($("#btnVolverTablero")) {
-    $("#btnVolverTablero").addEventListener("click", () => cambiarPantalla("principal"));
-  }
+  if ($("#btnResumenDemandas")) $("#btnResumenDemandas").addEventListener("click", () => cambiarPantalla("dashboard"));
+  if ($("#btnVolverTablero")) $("#btnVolverTablero").addEventListener("click", () => cambiarPantalla("principal"));
 
   if ($("#dashKpis")) {
     $("#dashKpis").addEventListener("click", e => {
@@ -1590,6 +1642,26 @@ function registrarEventos() {
       const id = tr.dataset.id;
       registrarActualizacionItem(id);
     });
+
+    $("#tbody").addEventListener("change", e => {
+      if (!e.target.classList.contains("estado-select")) return;
+      if (!usuarioActual || !usuarioActual.verHoras) return;
+      const tr = e.target.closest("tr");
+      if (!tr) return;
+      const id = tr.dataset.id;
+      const x = DATA.find(d => d.id === id);
+      if (!x) return;
+
+      const nuevoEstado = e.target.value;
+      if (x.es === nuevoEstado) return;
+
+      x.es = nuevoEstado;
+      guardarLocal();
+      registrarActualizacionItem(id);
+      renderTable();
+      renderResumen();
+      toast(`Estado actualizado a "${nuevoEstado}"`);
+    });
   }
 
   if ($("#inMeta")) {
@@ -1622,7 +1694,7 @@ function registrarEventos() {
         const detalleCambio = esBpo
           ? (s.h === 0 ? `se posterga (-${fmt(x.h)} hs)` : `se reduce de ${fmt(x.h)} a ${fmt(s.h)} hs`)
           : (s.h === 0 ? "se posterga" : "se reduce alcance");
-        return `- [${x.a}] ${x.t} (${x.id}): ${detalleCambio}${s.nota ? " – " + s.nota : ""}`;
+        return `- [${x.a}] (${x.es || "Sin estado"}) ${x.t} (${x.id}): ${detalleCambio}${s.nota ? " – " + s.nota : ""}`;
       }).join("\n") : "- Sin cambios";
 
       if (navigator.clipboard) {
