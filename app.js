@@ -10,7 +10,7 @@ const USUARIOS = {
   "julieta@ypf.com":  { nombre: "Julieta",  area: "Compensaciones", clavesArea: ["compe", "compensaciones"], verHoras: false },
   "eliana.s.trujillo@ypf.com":   { nombre: "Eliana",   area: "Liderazgo", clavesArea: ["lider", "liderazgo"], verHoras: false },
   "maria.cuestas@ypf.com":     { nombre: "Mery",     area: "Reclutamiento", clavesArea: ["reclu", "reclutamiento"], verHoras: false },
-  "BPO@ypf.com":      { nombre: "BPO Admin", area: "Todas", clavesArea: null, verHoras: true }
+  "bpo@ypf.com":      { nombre: "BPO Admin", area: "Todas", clavesArea: null, verHoras: true }
 };
 
 let usuarioActual = null;
